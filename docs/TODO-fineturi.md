@@ -1306,3 +1306,6 @@ Pachet decis în discuțiile din 20.12; punctele de mai jos sunt toate făcute (
 - Validare (generator + `tools/tests/widening_check.cpp`, cu functia REALA applyConstantPowerPanWidth): putere constanta pe mono (L^2+R^2 = 2), suma mono: 25 % -0.02 dB, 45 % -0.21 dB, 70 % -0.95 dB. Constatare: Width > 100 pe o sursa mono NU o largeste, doar ii coboara nivelul (180 % = -4.4 dB) -> Help avertizeaza sa nu folosesti presetele Stereo pe mono.
 - Smart Analyze: `AnalyzeSolution::monoSource` (Side cu >= 30 dB sub Mid pe tot spectrul, > 1 s activ) -> nota violet "Sursa mono: vezi preseturile Widening". Help EN+RO (intrare noua "Widening", linia Presets).
 - De testat la ureche: fiecare grup in Subtle / Medium / Wide pe o sursa mono reala, verificat si cu suma mono; regiunile adiacente se suprapun partial (Q 1.6, treapta ~1 octava) si benzile procesate in serie pot interactiona: daca se aude ciudat, se ajusteaza Q-ul din generator; presetele Stereo pe surse stereo reale; nota Smart Analyze pe un fisier mono.
+
+## Corectie installer (20.12.2026)
+- `DisableDirPage=yes` avea un comentariu pe aceeasi linie: Inno Setup nu accepta ("Value of [Setup] section directive DisableDirPage is invalid"). Comentariul e acum pe linie separata. Regula: in `.iss` comentariile (`;`) doar pe linii proprii, niciodata dupa o valoare.

@@ -18,7 +18,8 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 DefaultDirName={commoncf64}\VST3\Fidiu Split EQ.vst3
-DisableDirPage=yes   ; fixed folder: the uninstaller deletes {app}, so the user can never point it at a folder with other content
+; fixed folder: the uninstaller deletes {app}, so the user can never point it at a folder with other content
+DisableDirPage=yes
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64
