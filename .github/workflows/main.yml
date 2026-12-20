@@ -1,0 +1,121 @@
+name: Build Fidiu Split EQ V2.2.1 (VST3 + Windows Installer)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-vst3:
+    name: Build VST3 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            artifact_name: Fidiu-Split-EQ-V2.2.1-Windows-x64-VST3
+            cmake_args: -A x64 "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" "-DCMAKE_SHARED_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO" "-DCMAKE_MODULE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake (JUCE 8 + C++20)
+        run: |
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Compile Fidiu Split EQ VST3
+        run: |
+          cmake --build build --config Release --target FidiuSplitEQ_VST3 --parallel 4
+
+      - name: Stage VST3 Bundle
+        shell: bash
+        run: |
+          mkdir -p dist
+          VST3_DIR=$(find build -maxdepth 5 -type d -name "Fidiu Split EQ.vst3" | head -n 1)
+          if [ -z "$VST3_DIR" ]; then
+            echo "ERROR: Fidiu Split EQ.vst3 bundle not found!"
+            find build -maxdepth 5
+            exit 1
+          fi
+          cp -R "$VST3_DIR" "dist/Fidiu Split EQ.vst3"
+
+      - name: Build Windows Installer (Common Files\VST3)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $isccPath)) {
+            if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+              choco install innosetup -y --no-progress
+            }
+          }
+          if (Test-Path $isccPath) {
+            & $isccPath "installer/FidiuSplitEQ_Setup.iss"
+          } else {
+            iscc "installer/FidiuSplitEQ_Setup.iss"
+          }
+
+      - name: Upload VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/Fidiu Split EQ.vst3
+          if-no-files-found: error
+
+      - name: Upload Windows Installer (.exe)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fidiu-Split-EQ-V2.2.1-Windows-Setup-Installer
+          path: build/Installer/Fidiu-Split-EQ-V2.2.1-Windows-Setup.exe
+          if-no-files-found: error
+
+      - name: Upload debug symbols (.pdb) - Windows only
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fidiu-Split-EQ-V2.2.1-Windows-PDB-Symbols
+          path: |
+            build/**/*.pdb
+            !build/**/vc143.pdb
+          if-no-files-found: warn
+
+  release:
+    needs: build-vst3
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all VST3 & Installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package Release Assets
+        run: |
+          mkdir -p release-assets
+          for dir in artifacts/*; do
+            name=$(basename "$dir")
+            if [ -f "$dir/Fidiu-Split-EQ-V2.2.1-Windows-Setup.exe" ]; then
+              cp "$dir/Fidiu-Split-EQ-V2.2.1-Windows-Setup.exe" "release-assets/"
+            else
+              (cd "$dir" && zip -r "../../release-assets/${name}.zip" .)
+            fi
+          done
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
