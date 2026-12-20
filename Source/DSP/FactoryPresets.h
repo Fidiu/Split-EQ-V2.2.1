@@ -32,7 +32,7 @@ inline void fillExtraBands(std::array<BandSpec, kNumBands>& b) noexcept {
 inline const std::vector<FactoryPresetEntry>& getFactoryPresets() {
     static const std::vector<FactoryPresetEntry> presets = [] {
         std::vector<FactoryPresetEntry> list;
-        list.reserve(256);
+        list.reserve(300);
 
         // Index 0: Default — 100% transparent unity pass-through (Input == Output)
         {
@@ -62,7 +62,8 @@ inline const std::vector<FactoryPresetEntry>& getFactoryPresets() {
 
         // ---- V2.1.0 library: every preset is authored (see docs/PRESETS-V2.1.0.md): per genre Master x3 + Mix Bus x3 + the instruments that matter in that genre,
         // plus 808, Fix and Spoken Voice. Q below is the DISPLAYED Q (the knob); the loader converts it to the true Q (/ sqrt 2). Dynamics: streams 1 Transient, 2 Tonal, 3 both.
-        struct BRow { FilterType type; double f, q, tg, ng; StereoMode st; double w; int slope; int dynStreams; bool expand; double thr, ratio, rng; int scSource, scScope; };
+        struct BRow { FilterType type; double f, q, tg, ng; StereoMode st; double w; int slope; int dynStreams; bool expand; double thr, ratio, rng; int scSource, scScope;
+                      double pan = 0.0; bool sepTonal = false; StereoMode tonalSt = StereoMode::Stereo; double tonalPan = 0.0, tonalW = 100.0; };   // V2.2.1: Pan and a separate Tonal stereo setting (Widening presets)
         struct PRow { const char* name; const char* cat; int src; float sep, dec, sens; std::vector<BRow> bands; };
         static const std::vector<PRow> rows = {
         { "EDM - Master - Transparent", "EDM", 0, 40.0f, 45.0f, 0.0f, {
@@ -1528,7 +1529,7 @@ inline const std::vector<FactoryPresetEntry>& getFactoryPresets() {
             { FilterType::Bell, 5500, 1.2, 0.8, 0, StereoMode::Stereo, 100, 1, 0, false, 0, 0, 0, 1, 1 },
             { FilterType::HighShelf, 10000, 1, 0, 0.8, StereoMode::Stereo, 100, 1, 0, false, 0, 0, 0, 1, 1 } } },
         };
-        for (const auto& r : rows) {
+        auto addRow = [&list](const PRow& r) {
             FactoryPresetEntry e;
             e.name = r.name; e.category = r.cat; e.sourceType = static_cast<SourceType>(r.src);
             e.separation = r.sep; e.decayMs = r.dec; e.sensitivity = r.sens;
@@ -1539,14 +1540,16 @@ inline const std::vector<FactoryPresetEntry>& getFactoryPresets() {
                 const bool cut = br.type == FilterType::LowCut || br.type == FilterType::HighCut;
                 BandSpec bs = e.bands[i];
                 bs.enabled = true; bs.type = br.type; bs.freqHz = br.f; bs.q = cut ? 1.0 : br.q / 1.41421356237;
-                bs.transientGainDb = br.tg; bs.tonalGainDb = br.ng; bs.stereoMode = br.st; bs.pan = 0.0; bs.width = br.w; bs.slopeIndex = br.slope;
+                bs.transientGainDb = br.tg; bs.tonalGainDb = br.ng; bs.stereoMode = br.st; bs.pan = br.pan; bs.width = br.w;
+                bs.separateTonalStereo = br.sepTonal; bs.tonalStereoMode = br.tonalSt; bs.tonalPan = br.tonalPan; bs.tonalWidth = br.tonalW; bs.slopeIndex = br.slope;
                 bs.dynEnabled = br.dynStreams != 0; bs.dynStreams = br.dynStreams != 0 ? br.dynStreams : 3; bs.dynExpand = br.expand;
                 bs.thresholdDb = br.dynStreams != 0 ? br.thr : -18.0; bs.ratio = br.dynStreams != 0 ? br.ratio : 3.0; bs.rangeDb = br.dynStreams != 0 ? br.rng : 6.0;
                 bs.scSource = br.scSource; bs.scScope = br.scScope;
                 e.bands[i] = bs;
             }
             list.push_back(std::move(e));
-        }
+        };
+        for (const auto& r : rows) addRow(r);
         // Templates (appended after the 300 sound presets, so existing preset indices never move): Flat 5 / 6 / 7 = that many bands already on the graph at 0 dB
         // (Low Shelf first, High Shelf last, Bells between), Q 1.00 as displayed (true Q 0.7071), nothing changes in the sound until a node is moved.
         {
@@ -1568,6 +1571,266 @@ inline const std::vector<FactoryPresetEntry>& getFactoryPresets() {
                 fillExtraBands(e.bands);
                 list.push_back(std::move(e));
             }
+        }
+        // ---- V2.2.1: Widening (42 presets), appended AFTER the Templates so no earlier preset index moves. Authored in tools/gen_presets.py (mono sources: spectral panning, stereo sources: width on regions).
+        {
+            static const std::vector<PRow> widenRows = {
+        { "Widening - Mono - Rhythm Guitar - Subtle", "Widening", 7, 45.0f, 40.0f, 0.0f, {
+            { FilterType::Bell, 180, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -15, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 720, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 5000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 12000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 20, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Rhythm Guitar - Medium", "Widening", 7, 45.0f, 40.0f, 0.0f, {
+            { FilterType::Bell, 180, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -27, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 360, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 36, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 8000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 12000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 36, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Rhythm Guitar - Wide", "Widening", 7, 45.0f, 40.0f, 0.0f, {
+            { FilterType::Bell, 180, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -42, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 360, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 56, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 720, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 5000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 8000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 12000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 56, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Acoustic Guitar - Subtle", "Widening", 4, 40.0f, 55.0f, 0.0f, {
+            { FilterType::Bell, 200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -12.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 5600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 13000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 20, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Acoustic Guitar - Medium", "Widening", 4, 40.0f, 55.0f, 0.0f, {
+            { FilterType::Bell, 200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 31.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 3200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 13000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 36, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Acoustic Guitar - Wide", "Widening", 4, 40.0f, 55.0f, 0.0f, {
+            { FilterType::Bell, 200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -35, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 49, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 3200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 5600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 13000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 56, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Synth Lead & Pluck - Subtle", "Widening", 9, 50.0f, 45.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -12.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 20, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 7000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 15000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Synth Lead & Pluck - Medium", "Widening", 9, 50.0f, 45.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 27, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 11000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 15000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Synth Lead & Pluck - Wide", "Widening", 9, 50.0f, 45.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -35, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 42, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -56, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 7000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 11000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 15000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 63, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Pad - Subtle", "Widening", 10, 35.0f, 80.0f, 0.0f, {
+            { FilterType::Bell, 150, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -20, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Pad - Medium", "Widening", 10, 35.0f, 80.0f, 0.0f, {
+            { FilterType::Bell, 150, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -36, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 300, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Pad - Wide", "Widening", 10, 35.0f, 80.0f, 0.0f, {
+            { FilterType::Bell, 150, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -56, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 300, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 63, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Keys & Piano - Subtle", "Widening", 5, 40.0f, 60.0f, 0.0f, {
+            { FilterType::Bell, 220, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -20, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 880, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -8.3, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1760, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 8.3, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 7000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Keys & Piano - Medium", "Widening", 5, 40.0f, 60.0f, 0.0f, {
+            { FilterType::Bell, 220, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -36, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 440, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -24.3, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 880, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -9, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1760, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 9, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 3500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 27, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 7000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Keys & Piano - Wide", "Widening", 5, 40.0f, 60.0f, 0.0f, {
+            { FilterType::Bell, 220, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -56, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 440, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -37.8, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 880, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -14, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1760, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 14, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 3500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 42, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 7000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 63, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Strings & Brass - Subtle", "Widening", 8, 35.0f, 70.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -15, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 8000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 20, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Strings & Brass - Medium", "Widening", 8, 35.0f, 70.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -27, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 36, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 8000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 36, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Strings & Brass - Wide", "Widening", 8, 35.0f, 70.0f, 0.0f, {
+            { FilterType::Bell, 250, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -42, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 56, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 8000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 56, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Hi-Hats & Percussion - Subtle", "Widening", 6, 60.0f, 25.0f, 0.0f, {
+            { FilterType::Bell, 2500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -17.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 10000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Hi-Hats & Percussion - Medium", "Widening", 6, 60.0f, 25.0f, 0.0f, {
+            { FilterType::Bell, 2500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -31.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 6500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 10000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -40.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Hi-Hats & Percussion - Wide", "Widening", 6, 60.0f, 25.0f, 0.0f, {
+            { FilterType::Bell, 2500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -49, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 6500, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 10000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 14000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Backing Vocals - Subtle", "Widening", 2, 55.0f, 50.0f, 0.0f, {
+            { FilterType::Bell, 300, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -12.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Backing Vocals - Medium", "Widening", 2, 55.0f, 50.0f, 0.0f, {
+            { FilterType::Bell, 300, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 31.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Backing Vocals - Wide", "Widening", 2, 55.0f, 50.0f, 0.0f, {
+            { FilterType::Bell, 300, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -35, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 600, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 49, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 1200, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -63, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 2400, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 4800, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -70, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 63, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Lead Vocal Air - Subtle", "Widening", 2, 55.0f, 50.0f, 0.0f, {
+            { FilterType::Bell, 6000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -15, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 22.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 13000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -25, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Mono - Lead Vocal Air - Medium", "Widening", 2, 55.0f, 50.0f, 0.0f, {
+            { FilterType::Bell, 6000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -27, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 9000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 40.5, false, StereoMode::Stereo, 0, 100 },
+            { FilterType::Bell, 13000, 1.6, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, -45, false, StereoMode::Stereo, 0, 100 } } },
+        { "Widening - Stereo - Pad & Synth - Subtle", "Widening", 10, 35.0f, 80.0f, 0.0f, {
+            { FilterType::LowCut, 140, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 450, 0.8, 0, 0, StereoMode::PanWidth, 105, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 1800, 0.8, 0, 0, StereoMode::PanWidth, 105, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 6000, 0.8, 0, 0, StereoMode::PanWidth, 105, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 12000, 0.8, 0, 0, StereoMode::PanWidth, 105, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 } } },
+        { "Widening - Stereo - Pad & Synth - Wide", "Widening", 10, 35.0f, 80.0f, 0.0f, {
+            { FilterType::LowCut, 140, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 450, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 1800, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 6000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 12000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 } } },
+        { "Widening - Stereo - Drum Bus - Subtle", "Widening", 1, 55.0f, 40.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 250, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 1200, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 },
+            { FilterType::Bell, 11000, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 135 } } },
+        { "Widening - Stereo - Drum Bus - Wide", "Widening", 1, 55.0f, 40.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 250, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 1200, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 },
+            { FilterType::Bell, 11000, 0.8, 0, 0, StereoMode::PanWidth, 100, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 170 } } },
+        { "Widening - Stereo - Guitars - Subtle", "Widening", 7, 45.0f, 40.0f, 0.0f, {
+            { FilterType::LowCut, 100, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 400, 0.8, 0, 0, StereoMode::PanWidth, 110, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 130 },
+            { FilterType::Bell, 1500, 0.8, 0, 0, StereoMode::PanWidth, 110, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 130 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 110, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 130 },
+            { FilterType::Bell, 10000, 0.8, 0, 0, StereoMode::PanWidth, 110, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 130 } } },
+        { "Widening - Stereo - Guitars - Wide", "Widening", 7, 45.0f, 40.0f, 0.0f, {
+            { FilterType::LowCut, 100, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 400, 0.8, 0, 0, StereoMode::PanWidth, 120, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 165 },
+            { FilterType::Bell, 1500, 0.8, 0, 0, StereoMode::PanWidth, 120, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 165 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 120, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 165 },
+            { FilterType::Bell, 10000, 0.8, 0, 0, StereoMode::PanWidth, 120, 1, 0, false, 0, 0, 0, 1, 1, 0, true, StereoMode::PanWidth, 0, 165 } } },
+        { "Widening - Stereo - Keys - Subtle", "Widening", 5, 40.0f, 60.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 500, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 2000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 7000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Keys - Wide", "Widening", 5, 40.0f, 60.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 500, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 2000, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 7000, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Strings & Brass - Subtle", "Widening", 8, 35.0f, 70.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 400, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 1500, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 10000, 0.8, 0, 0, StereoMode::PanWidth, 115, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Strings & Brass - Wide", "Widening", 8, 35.0f, 70.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 400, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 1500, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 5000, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 10000, 0.8, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Percussion Bus - Subtle", "Widening", 6, 60.0f, 25.0f, 0.0f, {
+            { FilterType::LowCut, 200, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 3000, 0.8, 0, 0, StereoMode::PanWidth, 125, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 7000, 0.8, 0, 0, StereoMode::PanWidth, 125, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 12000, 0.8, 0, 0, StereoMode::PanWidth, 125, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Percussion Bus - Wide", "Widening", 6, 60.0f, 25.0f, 0.0f, {
+            { FilterType::LowCut, 200, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 3000, 0.8, 0, 0, StereoMode::PanWidth, 160, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 7000, 0.8, 0, 0, StereoMode::PanWidth, 160, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 12000, 0.8, 0, 0, StereoMode::PanWidth, 160, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Mix Bus - Subtle", "Widening", 0, 50.0f, 42.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 1500, 0.7, 0, 0, StereoMode::PanWidth, 104, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 6000, 0.6, 0, 0, StereoMode::PanWidth, 112, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 12000, 0.6, 0, 0, StereoMode::PanWidth, 116, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Mix Bus - Wide", "Widening", 0, 50.0f, 42.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 800, 0.7, 0, 0, StereoMode::PanWidth, 106, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 3000, 0.6, 0, 0, StereoMode::PanWidth, 122, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 8000, 0.6, 0, 0, StereoMode::PanWidth, 135, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 14000, 0.6, 0, 0, StereoMode::PanWidth, 140, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Master - Subtle", "Widening", 0, 45.0f, 45.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 5000, 0.6, 0, 0, StereoMode::PanWidth, 108, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 12000, 0.6, 0, 0, StereoMode::PanWidth, 112, 1, 0, false, 0, 0, 0, 1, 1 } } },
+        { "Widening - Stereo - Master - Wide", "Widening", 0, 45.0f, 45.0f, 0.0f, {
+            { FilterType::LowCut, 120, 1, 0, 0, StereoMode::Side, 100, 2, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 2500, 0.6, 0, 0, StereoMode::PanWidth, 108, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 6500, 0.6, 0, 0, StereoMode::PanWidth, 120, 1, 0, false, 0, 0, 0, 1, 1 },
+            { FilterType::Bell, 13000, 0.6, 0, 0, StereoMode::PanWidth, 125, 1, 0, false, 0, 0, 0, 1, 1 } } },
+            };
+            for (const auto& r : widenRows) addRow(r);
         }
         return list;
     }();

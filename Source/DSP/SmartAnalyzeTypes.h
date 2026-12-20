@@ -94,7 +94,7 @@ struct AnalyzeFeatures {
 
 
 // V2.2.0: what Smart Analyze found, one entry per correction (shown as a list with on/off switches).
-enum class CorrectionKind : int { Rumble = 0, StereoBass, Resonance, Tonal, TransientBalance, Dynamics };
+enum class CorrectionKind : int { Rumble = 0, StereoBass, Resonance, Tonal, TransientBalance, Dynamics, Dynamic };   // Dynamic (V2.2.1): a band that only acts when the level of that frequency jumps (sibilance, boom, harshness)
 static constexpr int kPlanBands = 12;              // Smart Analyze may use bands 1..12
 static constexpr int kCurvePoints = 64;            // graph resolution (20 Hz .. 20 kHz, log spaced)
 
@@ -107,7 +107,8 @@ struct AnalyzeCorrection {
     double q = 1.0;
     float severity = 0.0f;                         // 0..1
     bool enabled = true;
-    int variant = 0;                               // Rumble: slope idx | Balance: 0 low,1 mid,2 high (+10 = transient up) | Dynamics: 0 compress,1 expand
+    int variant = 0;                               // Rumble: slope idx | Balance: 0 low,1 mid,2 high (+10 = transient up) | Dynamics: 0 compress,1 expand | Dynamic: 0 Tonal stream, 1 Transient stream
+    double attackMs = 0.0, releaseMs = 0.0;        // Dynamic: detector times (0 = Auto)
 };
 
 struct SourceCandidate { AnalyzeProfile profile = AnalyzeProfile::FullMixMaster; int pct = 0; };
@@ -137,6 +138,8 @@ struct AnalyzedBandPlan {
     double baseDynTonalRangeDb = 0.0;
     double dynTonalThreshDb = -18.0;
     double dynTonalRatio = 2.5;
+    bool dynTransThreshAuto = false, dynTonalThreshAuto = false;   // Auto threshold (rides the slow average level of the band): used by Dynamic corrections
+    double dynTransAttackMs = 0.0, dynTransReleaseMs = 0.0, dynTonalAttackMs = 0.0, dynTonalReleaseMs = 0.0;   // 0 = Auto
     SidechainScope scScope = SidechainScope::InBand;
     SidechainSource scSource = SidechainSource::Split;
     int correctionId = -1;                    // index into AnalyzeSolution::corrections (-1 = not tied to a correction)
@@ -153,6 +156,7 @@ struct AnalyzeSolution {
     std::array<AnalyzedBandPlan, kNumBands> bands{};
     // V2.2.0 additions
     bool unclearSource = false;                    // detection below 70 %: neutral target, gentler corrections
+    bool monoSource = false;                       // V2.2.1: the input is (nearly) mono: Side is 30 dB or more below Mid over the whole spectrum -> the Widening presets fit
     bool mastered = false;                         // full mix that looks like a limited master (low crest, peaks near 0 dBFS)
     int style = 0;                                 // AnalyzeStyle used
     int correctionCount = 0;

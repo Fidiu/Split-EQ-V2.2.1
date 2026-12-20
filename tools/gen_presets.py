@@ -8,8 +8,8 @@ from collections import OrderedDict
 SRC = dict(general=0, drums=1, vocals=2, bass=3, acoustic=4, piano=5, perc=6, dist=7, strings=8, lead=9, pad=10, horn=11, hornsec=12, wood=13)
 ST = dict(S='Stereo', M='Mid', Sd='Side', PW='PanWidth')
 
-def B(kind, f, q=1.0, tg=0.0, ng=0.0, st='S', w=100, slope=1, dyn=None):
-    return dict(kind=kind, f=float(f), q=float(q), tg=float(tg), ng=float(ng), st=st, w=float(w), slope=int(slope), dyn=dyn)
+def B(kind, f, q=1.0, tg=0.0, ng=0.0, st='S', w=100, slope=1, dyn=None, pan=0.0, tst=None):   # pan: -100..100 (PanWidth mode); tst = (mode, pan, width): a separate stereo setting for the Tonal stream
+    return dict(kind=kind, f=float(f), q=float(q), tg=float(tg), ng=float(ng), st=st, w=float(w), slope=int(slope), dyn=dyn, pan=float(pan), tst=tst)
 def D(thr, ratio, rng, streams=3, expand=False, sc=(1, 1)):   # streams: 1 transient, 2 tonal, 3 both; sc = (scSource 0 All/1 Split/2 External, scScope 0 Broadband/1 In-band)
     return dict(thr=float(thr), ratio=float(ratio), rng=float(rng), streams=streams, expand=expand, sc=sc)
 def LC(f, slope=2): return B('lc', f, slope=slope)
@@ -291,6 +291,69 @@ VO('Interview & Phone Clean-up', 52, 55, [LC(120, 3), B('bell', 300, 1.0, 0, -2.
 VO('Voice-over - Warm Documentary', 50, 65, [LC(75, 3), B('bell', 120, 1.0, 0, 1.0), B('bell', 280, 1.1, 0, -1.5), B('bell', 3000, 1.0, .4, 1.0), B('bell', 6500, 2.5, 0, 0, dyn=D(-28, 4.0, 3.5, streams=3))])
 VO('Dialogue & Video Clarity', 60, 48, [LC(100, 3), B('bell', 250, 1.0, 0, -1.5), B('bell', 3000, 1.0, 1.2, 1.5), B('bell', 5500, 1.2, .8, 0), B('hs', 10000, 1.0, 0, .8)])
 
+
+# ============================================================================ WIDENING (V2.2.1)
+# MONO sources: a mono signal has no Side, so Width does nothing. Each band here is a frequency region in PanWidth mode with a Pan: neighbouring regions go to opposite sides
+# ("spectral panning"), which makes a stereo image from a mono source with no delay (no comb filtering). Pan law: constant power, so the mono sum of a region panned by p is
+#   (sqrt(1 + sin^2(p*90deg)) + cos(p*90deg)) / 2   -> 25 %: -0.04 dB, 45 %: -0.2 dB, 70 %: -0.9 dB (checked in validate()). Everything below ~150 Hz stays in the centre.
+# STEREO sources: Width on regions (Mid goes down, Side up), bass stays mono (low cut on the Side); where it fits, the Tonal stream is widened more than the Transient (punch stays centred).
+import math as _m
+def mono_sum_db(pan_pct):
+    a = abs(pan_pct) / 100.0 * _m.pi / 2
+    return 20 * _m.log10((_m.sqrt(1 + _m.sin(a) ** 2) + _m.cos(a)) / 2)
+AMT = dict(Subtle=25, Medium=45, Wide=70)
+def pick(centers, tapers, n):
+    n = min(n, len(centers)); idx = sorted(set(round(i * (len(centers) - 1) / max(1, n - 1)) for i in range(n))) if n > 1 else [0]
+    return [(centers[i], tapers[i]) for i in idx]
+def spectral_pan(centers, tapers, level, n, q=1.6, progressive=False):
+    sel = pick(centers, tapers, n); bands = []
+    for k, (f, t) in enumerate(sel):
+        sign = (-1 if k % 2 == 0 else 1)
+        if progressive: sign = -1 + 2.0 * k / max(1, len(sel) - 1)       # low register left ... high register right
+        bands.append(B('bell', f, q, 0, 0, st='PW', w=100, pan=round(sign * AMT[level] * t, 1)))
+    return bands
+NB = dict(Subtle=4, Medium=6, Wide=8)
+MONO = [   # item, source, sep, dec, centres, tapers, progressive
+    ('Rhythm Guitar',        'dist',     45, 40, [180, 360, 720, 1400, 2800, 5000, 8000, 12000], [.6, .8, 1, 1, 1, 1, .9, .8], False),
+    ('Acoustic Guitar',      'acoustic', 40, 55, [200, 400, 800, 1600, 3200, 5600, 9000, 13000], [.5, .7, .9, 1, 1, 1, .9, .8], False),
+    ('Synth Lead & Pluck',   'lead',     50, 45, [250, 500, 1000, 2000, 4000, 7000, 11000, 15000], [.5, .6, .8, 1, 1, 1, 1, .9], False),
+    ('Pad',                  'pad',      35, 80, [150, 300, 600, 1200, 2400, 4800, 9000, 14000], [.8, 1, 1, 1, 1, 1, 1, .9], False),
+    ('Keys & Piano',         'piano',    40, 60, [220, 440, 880, 1760, 3500, 7000], [.8, .9, 1, 1, 1, .9], True),
+    ('Strings & Brass',      'strings',  35, 70, [250, 500, 1000, 2000, 4000, 8000], [.6, .8, 1, 1, .9, .8], False),
+    ('Hi-Hats & Percussion', 'perc',     60, 25, [2500, 4000, 6500, 10000, 14000], [.7, .9, 1, 1, .9], False),
+    ('Backing Vocals',       'vocals',   55, 50, [300, 600, 1200, 2400, 4800, 9000], [.5, .7, .9, 1, 1, .9], False),
+]
+for item, src, sp, dc, cen, tap, prog in MONO:
+    for lv in ('Subtle', 'Medium', 'Wide'):
+        add('Widening', f'Mono - {item} - {lv}', src, sp, dc, spectral_pan(cen, tap, lv, NB[lv], progressive=prog), 'wide')
+for lv in ('Subtle', 'Medium'):
+    add('Widening', f'Mono - Lead Vocal Air - {lv}', 'vocals', 55, 50, spectral_pan([6000, 9000, 13000], [.6, .9, 1.0], lv, 3), 'wide')
+
+def width_bands(lcs, centers, w, tw=None, q=.8, tw_tr=100):
+    b = [LCs(lcs, 2)]
+    for f in centers:
+        b.append(B('bell', f, q, 0, 0, st='PW', w=(tw_tr if tw else w), pan=0, tst=(('PW', 0, tw) if tw else None)))
+    return b
+STEREO = [   # item, source, sep, dec, Side low cut, centres, (Subtle width, Wide width), tonal-wider (Subtle, Wide) or None, transient width
+    ('Pad & Synth',      'pad',      35, 80, 140, [450, 1800, 6000, 12000], (120, 155), (135, 170), 105),
+    ('Drum Bus',         'drums',    55, 40, 120, [250, 1200, 5000, 11000], (100, 100), (135, 170), 100),
+    ('Guitars',          'dist',     45, 40, 100, [400, 1500, 5000, 10000], (115, 130), (130, 165), 110),
+    ('Keys',             'piano',    40, 60, 120, [500, 2000, 7000],        (115, 140), None, 100),
+    ('Strings & Brass',  'strings',  35, 70, 120, [400, 1500, 5000, 10000], (115, 140), None, 100),
+    ('Percussion Bus',   'perc',     60, 25, 200, [3000, 7000, 12000],      (125, 160), None, 100),
+]
+for item, src, sp, dc, lcs, cen, ws, tws, trw in STEREO:
+    for k, lv in enumerate(('Subtle', 'Wide')):
+        if tws:
+            bands = width_bands(lcs, cen, ws[k], tw=tws[k], tw_tr=(trw if lv == 'Subtle' else trw + (10 if trw > 100 else 0)))
+        else:
+            bands = width_bands(lcs, cen, ws[k])
+        add('Widening', f'Stereo - {item} - {lv}', src, sp, dc, bands, 'wide')
+add('Widening', 'Stereo - Mix Bus - Subtle', 'general', 50, 42, [LCs(120, 2), B('bell', 1500, .7, 0, 0, st='PW', w=104), B('bell', 6000, .6, 0, 0, st='PW', w=112), B('bell', 12000, .6, 0, 0, st='PW', w=116)], 'wide')
+add('Widening', 'Stereo - Mix Bus - Wide', 'general', 50, 42, [LCs(120, 2), B('bell', 800, .7, 0, 0, st='PW', w=106), B('bell', 3000, .6, 0, 0, st='PW', w=122), B('bell', 8000, .6, 0, 0, st='PW', w=135), B('bell', 14000, .6, 0, 0, st='PW', w=140)], 'wide')
+add('Widening', 'Stereo - Master - Subtle', 'general', 45, 45, [LCs(120, 2), B('bell', 5000, .6, 0, 0, st='PW', w=108), B('bell', 12000, .6, 0, 0, st='PW', w=112)], 'wide')
+add('Widening', 'Stereo - Master - Wide', 'general', 45, 45, [LCs(120, 2), B('bell', 2500, .6, 0, 0, st='PW', w=108), B('bell', 6500, .6, 0, 0, st='PW', w=120), B('bell', 13000, .6, 0, 0, st='PW', w=125)], 'wide')
+
 # ============================================================================ VALIDATION
 def curve_peak(p):
     """rough combined response: mean of the two streams' bell/shelf/cut gains, summed in log-frequency; returns the max boost in dB"""
@@ -307,7 +370,7 @@ def curve_peak(p):
 
 def validate():
     errs = []; names = set()
-    lim = dict(master=(1.8, 1.8), mix=(3.2, 3.2), role=(6.0, 3.5), s808=(6.0, 3.0), fix=(2.5, 2.5), voice=(3.0, 3.0))
+    lim = dict(master=(1.8, 1.8), mix=(3.2, 3.2), role=(6.0, 3.5), s808=(6.0, 3.0), fix=(2.5, 2.5), voice=(3.0, 3.0), wide=(0.01, 0.01))
     for p in PRESETS:
         full = f"{p['cat']} - {p['item']}"
         if full in names: errs.append('duplicate name ' + full)
@@ -325,6 +388,16 @@ def validate():
             if b2 / a < 1.05: errs.append(f'{full}: two bells within 5 % ({a}, {b2})')
         hi, lo = curve_peak(p)
         if hi > pk or lo < -pk - 2.5: errs.append(f'{full}: combined curve {lo:.1f}..{hi:.1f} dB')
+        if p['kind'] == 'wide':
+            for b in p['bands']:
+                if b['st'] == 'PW':
+                    if abs(b['pan']) > 70.01: errs.append(f'{full}: pan {b["pan"]} at {b["f"]} above 70 %')
+                    if 'Mono' in full and mono_sum_db(b['pan']) < -1.0: errs.append(f'{full}: mono sum {mono_sum_db(b["pan"]):.2f} dB at {b["f"]}')
+                    if not 40 <= b['w'] <= 180 or (b['tst'] and not 40 <= b['tst'][2] <= 200): errs.append(f'{full}: width out of range')
+                    if 'Mono' in full and b['f'] < 150: errs.append(f'{full}: a panned region below 150 Hz')
+            if 'Mono' in full:
+                pans = [b['pan'] for b in p['bands']]
+                if not all(pans[i] * pans[i + 1] < 0 for i in range(len(pans) - 1)) and 'Keys' not in full: errs.append(f'{full}: neighbouring regions are not on opposite sides')
         if p['kind'] in ('master', 'mix') and p['bands'][0]['kind'] != 'lc': errs.append(f'{full}: no low cut first')
     return errs
 
@@ -333,10 +406,14 @@ KIND = dict(bell='FilterType::Bell', ls='FilterType::LowShelf', hs='FilterType::
 def cpp_band(b):
     d = b['dyn']
     dyn = '0, false, 0, 0, 0, 1, 1' if not d else f"{d['streams']}, {'true' if d['expand'] else 'false'}, {d['thr']:g}, {d['ratio']:g}, {d['rng']:g}, {d['sc'][0]}, {d['sc'][1]}"
-    return f"{{ {KIND[b['kind']]}, {b['f']:g}, {b['q']:g}, {b['tg']:g}, {b['ng']:g}, StereoMode::{ST[b['st']]}, {b['w']:g}, {b['slope']}, {dyn} }}"
-def emit(path):
+    tail = ''
+    if b['pan'] or b['tst']:   # V2.2.1: Pan, and a separate stereo setting for the Tonal stream
+        t = b['tst']; tail = f", {b['pan']:g}, {'true' if t else 'false'}, StereoMode::{ST[t[0]] if t else 'Stereo'}, {t[1] if t else 0:g}, {t[2] if t else 100:g}"
+    return f"{{ {KIND[b['kind']]}, {b['f']:g}, {b['q']:g}, {b['tg']:g}, {b['ng']:g}, StereoMode::{ST[b['st']]}, {b['w']:g}, {b['slope']}, {dyn}{tail} }}"
+def emit(path, only=None, skip=None):
     lines = []
     for p in PRESETS:
+        if (only and p['cat'] not in only) or (skip and p['cat'] in skip): continue
         nm = (f"{p['cat']} - {p['item']}").replace('"', '\\"')
         bs = ',\n            '.join(cpp_band(b) for b in p['bands'])
         lines.append(f'        {{ "{nm}", "{p["cat"]}", {p["src"]}, {p["sep"]:.1f}f, {p["dec"]:.1f}f, {p["sens"]:.1f}f, {{\n            {bs} }} }},')
@@ -350,4 +427,5 @@ if __name__ == '__main__':
     for k, v in cats.items(): print(f'  {k}: {v}')
     if errs:
         print('\n'.join(errs)); sys.exit(1)
-    if len(sys.argv) > 1: emit(sys.argv[1]); print('emitted', sys.argv[1])
+    if len(sys.argv) > 1: emit(sys.argv[1], skip=('Widening',)); print('emitted', sys.argv[1])
+    if len(sys.argv) > 2: emit(sys.argv[2], only=('Widening',)); print('emitted', sys.argv[2])

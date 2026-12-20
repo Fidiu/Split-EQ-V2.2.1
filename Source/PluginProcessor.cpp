@@ -774,7 +774,7 @@ juce::File FidiuSplitEQAudioProcessor::getUserSettingsFile() {
 
 void FidiuSplitEQAudioProcessor::loadUserPreferences() {
     const auto file = getUserSettingsFile();
-    if (!file.existsAsFile()) return;
+    if (!file.existsAsFile() || file.getSize() > 1024 * 1024) return;
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (!xml || !xml->hasTagName("FidiuSplitEQSettings")) return;
 
@@ -835,15 +835,24 @@ bool FidiuSplitEQAudioProcessor::deleteUserPreset(const juce::File& f) {
 
 bool FidiuSplitEQAudioProcessor::saveUserPreset(const juce::String& presetName) {
     const auto trimmed = presetName.trim();
-    const auto safeName = juce::File::createLegalFileName(trimmed);
+    auto safeName = juce::File::createLegalFileName(trimmed).trimCharactersAtEnd(". ");
     if (safeName.isEmpty()) return false;
+    {   // Windows device names (CON, NUL, COM1 ...) are devices even with an extension: never use them as a file name
+        static const char* const reserved[] = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
+        for (auto* r : reserved) if (safeName.upToFirstOccurrenceOf(".", false, false).equalsIgnoreCase(r)) { safeName = "_" + safeName; break; }
+    }
+    if (safeName.length() > 120) safeName = safeName.substring(0, 120);
     auto target = getUserPresetsDir().getChildFile(safeName + ".xml");
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     if (!xml) return false;
     xml->setAttribute("presetName", trimmed);
     xml->setAttribute("dynSigned", 1); xml->setAttribute("qHalf", 1);
-    if (xml->writeTo(target)) {
+    // atomic save: write next to the target, then replace it, so a crash never leaves a half-written preset
+    const auto tmp = target.getSiblingFile(safeName + ".tmp");
+    const bool written = xml->writeTo(tmp) && tmp.moveFileTo(target);
+    if (! written) tmp.deleteFile();
+    if (written) {
         activePresetDisplayName = trimmed;
         capturePresetBaseline();
         refreshUserPresetCount();
@@ -854,7 +863,7 @@ bool FidiuSplitEQAudioProcessor::saveUserPreset(const juce::String& presetName) 
 }
 
 bool FidiuSplitEQAudioProcessor::loadUserPreset(const juce::File& file) {
-    if (!file.existsAsFile()) return false;
+    if (!file.existsAsFile() || file.getSize() > 2 * 1024 * 1024) return false;   // a preset is a few tens of KB: refuse anything larger
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml && xml->hasTagName(apvts.state.getType())) {
         migrateDynSigned(*xml); migrateQHalf(*xml);
@@ -1575,6 +1584,7 @@ void FidiuSplitEQAudioProcessor::getStateInformation(juce::MemoryBlock& destData
 }
 
 void FidiuSplitEQAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if (data == nullptr || sizeInBytes <= 0 || sizeInBytes > 8 * 1024 * 1024) return;   // a project state is tiny; refuse absurd sizes
     std::unique_ptr<juce::XmlElement> xmlState(getXmlFromBinary(data, sizeInBytes));
     if (xmlState && xmlState->hasTagName(apvts.state.getType())) {
         if (xmlState->hasAttribute("uiScale")) {
@@ -1697,8 +1707,10 @@ void FidiuSplitEQAudioProcessor::applyAnalyzedBandPlan(const fidiu::AnalyzedBand
     setParamValue(p + "dynMode", static_cast<float>(static_cast<int>(plan.dynTransMode)));
     setParamValue(p + "dynRangeAuto", 0.0f);
     setParamValue(p + "dynRange", (plan.dynTransMode == fidiu::DynamicsMode::Expand ? 1.0f : -1.0f) * juce::jlimit(0.0f, 24.0f, static_cast<float>(plan.baseDynTransRangeDb) * scale));
-    setParamValue(p + "dynThreshAuto", 0.0f);
+    setParamValue(p + "dynThreshAuto", plan.dynTransThreshAuto ? 1.0f : 0.0f);
     setParamValue(p + "dynThresh", juce::jlimit(-90.0f, 0.0f, static_cast<float>(plan.dynTransThreshDb)));
+    setParamValue(p + "dynAttAuto", plan.dynTransAttackMs > 0.0 ? 0.0f : 1.0f); if (plan.dynTransAttackMs > 0.0) setParamValue(p + "dynAttack", juce::jlimit(0.2f, 250.0f, static_cast<float>(plan.dynTransAttackMs)));
+    setParamValue(p + "dynRelAuto", plan.dynTransReleaseMs > 0.0 ? 0.0f : 1.0f); if (plan.dynTransReleaseMs > 0.0) setParamValue(p + "dynRelease", juce::jlimit(10.0f, 1500.0f, static_cast<float>(plan.dynTransReleaseMs)));
     setParamValue(p + "dynRatioAuto", 0.0f);
     setParamValue(p + "dynRatio", juce::jlimit(1.0f, 12.0f, static_cast<float>(plan.dynTransRatio)));
 
@@ -1706,8 +1718,10 @@ void FidiuSplitEQAudioProcessor::applyAnalyzedBandPlan(const fidiu::AnalyzedBand
     setParamValue(p + "dynTonalMode", static_cast<float>(static_cast<int>(plan.dynTonalMode)));
     setParamValue(p + "dynTonalRangeAuto", 0.0f);
     setParamValue(p + "dynTonalRange", (plan.dynTonalMode == fidiu::DynamicsMode::Expand ? 1.0f : -1.0f) * juce::jlimit(0.0f, 24.0f, static_cast<float>(plan.baseDynTonalRangeDb) * scale));
-    setParamValue(p + "dynTonalThreshAuto", 0.0f);
+    setParamValue(p + "dynTonalThreshAuto", plan.dynTonalThreshAuto ? 1.0f : 0.0f);
     setParamValue(p + "dynTonalThresh", juce::jlimit(-90.0f, 0.0f, static_cast<float>(plan.dynTonalThreshDb)));
+    setParamValue(p + "dynTonalAttAuto", plan.dynTonalAttackMs > 0.0 ? 0.0f : 1.0f); if (plan.dynTonalAttackMs > 0.0) setParamValue(p + "dynTonalAttack", juce::jlimit(0.2f, 250.0f, static_cast<float>(plan.dynTonalAttackMs)));
+    setParamValue(p + "dynTonalRelAuto", plan.dynTonalReleaseMs > 0.0 ? 0.0f : 1.0f); if (plan.dynTonalReleaseMs > 0.0) setParamValue(p + "dynTonalRelease", juce::jlimit(10.0f, 1500.0f, static_cast<float>(plan.dynTonalReleaseMs)));
     setParamValue(p + "dynTonalRatioAuto", 0.0f);
     setParamValue(p + "dynTonalRatio", juce::jlimit(1.0f, 12.0f, static_cast<float>(plan.dynTonalRatio)));
 

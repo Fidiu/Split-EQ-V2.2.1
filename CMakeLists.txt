@@ -59,6 +59,14 @@ target_include_directories(FidiuSplitEQ
 target_compile_options(FidiuSplitEQ
     PRIVATE
         $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+        $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/guard:cf>   # Control Flow Guard (not with Debug /ZI)
+)
+
+target_link_options(FidiuSplitEQ
+    PRIVATE
+        $<$<AND:$<CXX_COMPILER_ID:MSVC>,$<NOT:$<CONFIG:Debug>>>:/GUARD:CF>
+        $<$<CXX_COMPILER_ID:MSVC>:/DYNAMICBASE>
+        $<$<CXX_COMPILER_ID:MSVC>:/NXCOMPAT>
 )
 
 target_compile_definitions(FidiuSplitEQ

@@ -1285,3 +1285,24 @@ Pachet decis în discuțiile din 20.12; punctele de mai jos sunt toate făcute (
 - Listen: FKnob `ringSize` (Output 100 px, valoare 18 px); kH 346; Transient/Tonal in dreapta; sectiunea "Bypass level match".
 - Help EN+RO actualizat. Versiune 2.2.1.
 - De testat: Bypass instanta cu 1:1 in toate cele 3 moduri de faza (fara salt in timp la Linear), Bypass all, LED-uri, Delta (bara rosie, toast), Output mare (drag, scroll, dublu-click = scrii valoare, Ctrl+click dreapta = reset), latimea barii la ferestre inguste, D/B in FL.
+
+## Regula de lucru (20.12.2026)
+- Versiunea (CMakeLists, workflow, installer, README, Help, package.json) se actualizeaza DOAR cand utilizatorul cere explicit. Altfel modificarile raman pe versiunea curenta (acum 2.2.1).
+
+## Corectii dinamice Smart Analyze + intariri securitate (20.12.2026, ramane V2.2.1)
+- Motor: histograme pe flux (Transient / Tonal), `PlannerStats::tP50/tP90/nP50/nP90` + `streamValid`.
+- Planner: `CorrectionKind::Dynamic`. Criteriu: (p90-p50) al fluxului, netezit, minus mediana pe tot spectrul 60 Hz..12 kHz >= 4.5 dB; fluxul = cel cu exces mai mare (trebuie sa fie la max 12 dB sub combinat); max 2, distanta >= 0.5 oct intre ele si >= 0.4 oct fata de o corectie statica; range = 0.6 x exces (1.5..6 dB); ratio 3; prag Auto (urmareste media lenta a benzii, nu putem mapa spectrul pe nivelul benzii); attack/release pe zone (<150 Hz 10/150 ms, <700 8/120, <3k 4/90, restul 1/60). Nu in Rapid, sursa neclara, master limitat.
+- Aplicare: `dynThreshAuto`, `dynAttack/Release` (+ AttAuto/RelAuto) setate din plan, pentru Trans si Tonal.
+- UI: rand violet "Dinamic: Sibilanta 7.2 kHz", detaliu "doar pe varfuri, pana la x dB · flux · attack / release", marker violet in grafic. Help EN+RO.
+- Teste: planner_acceptance G (sibilanta Tonal 7.2k + boom Transient 68 Hz) si H (stabil / Rapid / neclar / master: zero dinamice): ALL PASSED. Pragurile sunt euristici ingineresti, nemasurate pe corpus.
+- Securitate: iss `DisableDirPage=yes`; workflow `permissions: contents: read` (release ramane cu write); preseturi: nume rezervate Windows, max 120 caractere, salvare atomica (.tmp + mutare), limite 2 MB preset / 1 MB settings / 8 MB stare proiect; CMake `/guard:cf` + `/GUARD:CF` (nu in Debug), `/DYNAMICBASE`, `/NXCOMPAT`.
+- Nefacut (nu pot verifica offline): fixarea pe SHA a JUCE, a actiunilor GitHub si a versiunii Inno Setup.
+- De testat: Analyze Normal / Profund pe voce cu sibilanta, pe bas/kick; rand violet, toggle, Strength, Undo; banda rezultata (dinamica pe un flux, prag Auto); Rapid nu propune dinamice; build cu /guard:cf; installer fara pagina de folder.
+
+## Preseturi Widening + nota mono in Smart Analyze (20.12.2026, ramane V2.2.1)
+- 42 preseturi in folderul "Widening", adaugate la SFARSIT (dupa Templates), deci niciun index vechi nu se muta. Sursa: `tools/gen_presets.py` (sectiunea WIDENING), emise in `FactoryPresets.h` (BRow are acum pan + flux Tonal separat: `pan`, `sepTonal`, `tonalSt`, `tonalPan`, `tonalW`, cu valori implicite, deci randurile vechi raman neschimbate).
+- MONO (26): panoramare pe frecventa, regiuni vecine pe parti opuse (Q 1.6), nimic sub 150 Hz; Subtle / Medium / Wide = pan 25 / 45 / 70 % x taper per instrument, 4 / 6 / 8 benzi. Instrumente: chitara ritm, chitara acustica, synth lead & pluck, pad, clape & pian (progresiv: registrul jos stanga, sus dreapta), corzi & alama, hi-hat & percutie, voce de fundal; Lead Vocal Air (Subtle, Medium).
+- STEREO (16): Width pe regiuni (Subtle / Wide), Side low cut pentru bas mono; Pad & Synth, Drum Bus, Guitars (Tonal mai lat decat Transient), Keys, Strings & Brass, Percussion Bus, Mix Bus, Master. Width maxim 170 (tonal) / 155.
+- Validare (generator + `tools/tests/widening_check.cpp`, cu functia REALA applyConstantPowerPanWidth): putere constanta pe mono (L^2+R^2 = 2), suma mono: 25 % -0.02 dB, 45 % -0.21 dB, 70 % -0.95 dB. Constatare: Width > 100 pe o sursa mono NU o largeste, doar ii coboara nivelul (180 % = -4.4 dB) -> Help avertizeaza sa nu folosesti presetele Stereo pe mono.
+- Smart Analyze: `AnalyzeSolution::monoSource` (Side cu >= 30 dB sub Mid pe tot spectrul, > 1 s activ) -> nota violet "Sursa mono: vezi preseturile Widening". Help EN+RO (intrare noua "Widening", linia Presets).
+- De testat la ureche: fiecare grup in Subtle / Medium / Wide pe o sursa mono reala, verificat si cu suma mono; regiunile adiacente se suprapun partial (Q 1.6, treapta ~1 octava) si benzile procesate in serie pot interactiona: daca se aude ciudat, se ajusteaza Q-ul din generator; presetele Stereo pe surse stereo reale; nota Smart Analyze pe un fisier mono.

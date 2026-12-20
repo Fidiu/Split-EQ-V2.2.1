@@ -15,6 +15,8 @@ struct PlannerStats {
     static constexpr size_t N = 256;                 // log spaced bins, 10 Hz .. 20 kHz (display domain: +4.5 dB/oct tilt, flat = pink)
     std::array<double, N> p25{}, p50{}, p90{};       // combined level quantiles over time (dB)
     std::array<double, N> trans{}, tonal{};          // mean transient / tonal level (dB)
+    std::array<double, N> tP50{}, tP90{}, nP50{}, nP90{};   // per stream (Transient / Tonal) level quantiles over time (dB), for Dynamic corrections
+    bool streamValid = false;                        // the per-stream quantiles are filled
     bool valid = false;
 };
 
@@ -121,6 +123,7 @@ public:
         StereoMode stereo = StereoMode::Stereo;
         bool spectral = true;                 // verified against the spectrum
         bool dyn = false; bool dynExpand = false; double dynRange = 0.0;
+        bool dynamicBand = false; int dynStream = 0; double dynAttack = 0.0, dynRelease = 0.0;   // Dynamic correction (stream 0 Tonal, 1 Transient)
         bool accepted = false;
     };
 
@@ -153,6 +156,7 @@ public:
         bool mastered = false;          // limited master: very gentle
         int style = 0;
         bool known = true;              // source known (user selected or detected with confidence)
+        bool allowDynamic = true;       // Dynamic corrections need a long enough capture (not in Rapid)
     };
 
     static void plan(const PlannerStats& st, const AnalyzeFeatures& ft, const Params& pr, AnalyzeSolution& sol) noexcept {
@@ -338,6 +342,51 @@ public:
             }
         }
 
+        // ---- 4) Dynamic corrections (V2.2.1): frequencies whose level jumps far more than the rest of the spectrum (sibilance, boom on notes, harshness in loud passages).
+        //         The median is fine, only the peaks (p90) stick out, so a static cut would hurt the rest of the time: a band that acts only on those peaks fits better.
+        if (st.streamValid && pr.allowDynamic && !pr.mastered && !pr.unclear) {
+            const int dLo = std::max(iLo, static_cast<int>(freqToBin(60.0))), dHi = std::min(iHi, static_cast<int>(freqToBin(12000.0)));
+            std::array<double, N> rawT{}, rawN{}, smT{}, smN{}, tmpE{}; int ne = 0;
+            for (size_t i = 0; i < N; ++i) { rawT[i] = st.tP90[i] - st.tP50[i]; rawN[i] = st.nP90[i] - st.nP50[i]; }
+            boxcar(rawT, smT, 2); boxcar(rawN, smN, 2);
+            for (int i = dLo; i <= dHi; ++i) if (valid(static_cast<size_t>(i))) tmpE[static_cast<size_t>(ne++)] = st.p90[static_cast<size_t>(i)] - st.p50[static_cast<size_t>(i)];
+            if (ne > 40) {
+                std::sort(tmpE.begin(), tmpE.begin() + ne); const double med = tmpE[static_cast<size_t>(ne / 2)];
+                std::array<double, N> ex{}; std::array<int, N> strm{};
+                for (int i = dLo; i <= dHi; ++i) {
+                    const size_t u = static_cast<size_t>(i); if (!valid(u)) { ex[u] = -99.0; continue; }
+                    const double eT = (st.tP50[u] >= st.p50[u] - 12.0) ? smT[u] - med : -99.0, eN = (st.nP50[u] >= st.p50[u] - 12.0) ? smN[u] - med : -99.0;
+                    ex[u] = std::max(eT, eN); strm[u] = eT > eN ? 1 : 0;
+                }
+                struct Dp { int bin; double ex, bw; }; std::array<Dp, 12> dp{}; int ndp = 0;
+                for (int i = dLo + 3; i <= dHi - 3 && ndp < 12; ++i) {
+                    const size_t u = static_cast<size_t>(i); if (ex[u] < 4.5) continue;
+                    bool isMax = true; for (int d = -3; d <= 3; ++d) if (d != 0 && ex[static_cast<size_t>(i + d)] > ex[u]) { isMax = false; break; }
+                    if (!isMax) continue;
+                    int l = i, r = i; while (l > dLo && ex[static_cast<size_t>(l - 1)] >= 0.5 * ex[u]) --l; while (r < dHi && ex[static_cast<size_t>(r + 1)] >= 0.5 * ex[u]) ++r;
+                    dp[static_cast<size_t>(ndp++)] = { i, ex[u], static_cast<double>(r - l + 1) * octPerBin() };
+                }
+                std::sort(dp.begin(), dp.begin() + ndp, [](const Dp& a, const Dp& b) { return a.ex > b.ex; });
+                int taken = 0; double takenF[2] = { 0.0, 0.0 };
+                for (int a = 0; a < ndp && taken < 2; ++a) {
+                    const double f = binFreq(static_cast<size_t>(dp[static_cast<size_t>(a)].bin));
+                    bool clash = false;
+                    for (int t = 0; t < taken; ++t) if (std::abs(std::log2(f / takenF[t])) < 0.5) clash = true;
+                    for (int c = 0; c < nc; ++c) { const Cand& o = cands[static_cast<size_t>(c)]; if (o.spectral && o.type != FilterType::LowCut && std::abs(std::log2(f / o.c.freqHz)) < 0.4) clash = true; }   // a static correction already covers it
+                    if (clash) continue;
+                    takenF[taken++] = f;
+                    Cand k; k.c.kind = CorrectionKind::Dynamic; k.type = FilterType::Bell; k.spectral = false; k.dynamicBand = true;
+                    k.dynStream = strm[static_cast<size_t>(dp[static_cast<size_t>(a)].bin)];
+                    k.c.freqHz = f; k.c.q = std::clamp(qFromBandwidth(dp[static_cast<size_t>(a)].bw), 1.0, 6.0);
+                    k.dynRange = std::clamp(0.6 * dp[static_cast<size_t>(a)].ex, 1.5, 6.0);
+                    dynTimes(f, k.dynAttack, k.dynRelease);
+                    k.c.gainDb = -k.dynRange; k.c.deviationDb = dp[static_cast<size_t>(a)].ex; k.c.variant = k.dynStream; k.c.attackMs = k.dynAttack; k.c.releaseMs = k.dynRelease;
+                    k.c.severity = static_cast<float>(std::clamp(dp[static_cast<size_t>(a)].ex / 12.0, 0.1, 1.0));
+                    push(k);
+                }
+            }
+        }
+
         // ---- verification: spectral corrections are kept only if they bring the curve closer to the target ----
         std::array<double, N> resid = devF;       // working residual (fine curve)
         auto errorOf = [&](const std::array<double, N>& r) { double s = 0.0; int n = 0; for (int i = iFloor; i <= iHi; ++i) { if (!valid(static_cast<size_t>(i))) continue; double v = r[static_cast<size_t>(i)]; if (i < iLo) v = std::max(0.0, v); s += v * v; ++n; } return n > 0 ? s / n : 0.0; };
@@ -367,6 +416,10 @@ public:
             AnalyzedBandPlan& b = sol.bands[static_cast<size_t>(a)];
             b = AnalyzedBandPlan{}; b.bandIndex = a; b.enabled = true; b.type = k.type; b.freqHz = k.c.freqHz; b.q = k.c.q; b.slopeIndex = k.slopeIndex;
             b.baseTransGainDb = k.tGain; b.baseTonalGainDb = k.nGain; b.stereoMode = k.stereo; b.correctionId = a;
+            if (k.dynamicBand) {   // Dynamic correction: no static gain, one stream compresses above its slow average level (Auto threshold)
+                if (k.dynStream == 1) { b.dynTransEnabled = true; b.dynTransMode = DynamicsMode::Compress; b.baseDynTransRangeDb = k.dynRange; b.dynTransRatio = 3.0; b.dynTransThreshAuto = true; b.dynTransAttackMs = k.dynAttack; b.dynTransReleaseMs = k.dynRelease; }
+                else { b.dynTonalEnabled = true; b.dynTonalMode = DynamicsMode::Compress; b.baseDynTonalRangeDb = k.dynRange; b.dynTonalRatio = 3.0; b.dynTonalThreshAuto = true; b.dynTonalAttackMs = k.dynAttack; b.dynTonalReleaseMs = k.dynRelease; }
+            }
             if (k.dyn) {
                 b.dynTransEnabled = true; b.dynTransMode = k.dynExpand ? DynamicsMode::Expand : DynamicsMode::Compress;
                 b.baseDynTransRangeDb = k.dynRange; b.dynTransThreshDb = -20.0; b.dynTransRatio = k.dynExpand ? 2.0 : 2.5;
@@ -389,6 +442,9 @@ public:
     }
 
 private:
+    static void dynTimes(double f, double& att, double& rel) noexcept {   // detector times by zone: slow for bass notes, fast for sibilance
+        if (f < 150.0) { att = 10.0; rel = 150.0; } else if (f < 700.0) { att = 8.0; rel = 120.0; } else if (f < 3000.0) { att = 4.0; rel = 90.0; } else { att = 1.0; rel = 60.0; }
+    }
     static void setStreamGains(Cand& k, double g, double wT) noexcept {
         k.tGain = g; k.nGain = g;
         if (wT < 0.2) k.tGain = 0.4 * g; else if (wT > 0.8) k.nGain = 0.4 * g;

@@ -169,6 +169,7 @@ public:
             }
             if (have && sol.unclearSource) { g.setColour(p.amber); g.setFont(ui(10.5f)); g.drawText(tr("Unclear source: neutral target, only safe corrections", "Surs\304\203 neclar\304\203: int\304\203 neutr\304\203, doar corec\310\233ii sigure"), juce::Rectangle<int>(14, Y(204), getWidth() - 28, 16), juce::Justification::centredLeft); }
             else if (have && sol.mastered) { g.setColour(p.text3); g.setFont(ui(10.5f)); g.drawText(tr("Looks like a limited master: gentle corrections only", "Arat\304\203 ca un master limitat: doar corec\310\233ii u\310\231oare"), juce::Rectangle<int>(14, Y(204), getWidth() - 28, 16), juce::Justification::centredLeft); }
+            else if (have && sol.monoSource) { g.setColour(p.violet); g.setFont(ui(10.5f)); g.drawText(tr("Mono source: see the Widening presets (Presets > Widening)", "Surs\304\203 mono: vezi preseturile Widening (Presets > Widening)"), juce::Rectangle<int>(14, Y(204), getWidth() - 28, 16), juce::Justification::centredLeft); }
         }
         // graph
         if (have) paintGraph(g, juce::Rectangle<int>(14, Y(226), getWidth() - 28, 88), sol);
@@ -242,6 +243,12 @@ private:
                 return up ? tr("Attack too soft in the ", "Atac prea moale \303\256n ") + tr(enB[band], roB[band]) : tr("Too punchy in the ", "Prea percutant \303\256n ") + tr(enB[band], roB[band]);
             }
             case K::Dynamics: return c.variant == 1 ? tr("Dynamics too flat", "Dinamic\304\203 prea turtit\304\203") : tr("Level swings too much", "Nivel prea fluctuant");
+            case K::Dynamic: {
+                const double f = c.freqHz; const int z = f < 150 ? 0 : f < 700 ? 1 : f < 3000 ? 2 : f < 6000 ? 3 : 4;
+                static const char* en[5] = { "Boom", "Mud swells", "Harshness", "Harsh peaks", "Sibilance" };
+                static const char* ro[5] = { "Boom", "Noroi pe v\303\242rfuri", "Asprime", "V\303\242rfuri aspre", "Sibilan\310\233\304\203" };
+                return tr("Dynamic: ", "Dinamic: ") + tr(en[z], ro[z]) + " " + hzText(f);
+            }
         }
         return {};
     }
@@ -254,6 +261,7 @@ private:
             case K::Resonance: return tr("Cut ", "Atenuare ") + fmtDb(c.gainDb) + dot + "Q " + juce::String(c.q, 1);
             case K::Tonal: return juce::String(std::abs(c.deviationDb), 1) + " dB " + (c.deviationDb > 0.0 ? tr("over target", "peste \310\233int\304\203") : tr("under target", "sub \310\233int\304\203")) + arrow + fmtDb(c.gainDb);
             case K::TransientBalance: return "Transient " + fmtDb(c.gainDb) + tr(" around ", " \303\256n jur de ") + hzText(c.freqHz);
+            case K::Dynamic: return tr("only on peaks, up to ", "doar pe v\303\242rfuri, p\303\242n\304\203 la ") + juce::String(std::abs(c.gainDb), 1) + " dB" + dot + (c.variant == 1 ? "Transient" : "Tonal") + dot + juce::String(c.attackMs, 0) + " / " + juce::String(c.releaseMs, 0) + " ms";
             case K::Dynamics: return tr(c.variant == 1 ? "Transient expand " : "Transient compress ", c.variant == 1 ? "Transient expandare " : "Transient compresie ") + juce::String(c.gainDb, 1) + " dB" + tr(" around ", " \303\256n jur de ") + hzText(c.freqHz);
         }
         return {};
@@ -261,7 +269,7 @@ private:
     void paintRow(juce::Graphics& g, int i, const fidiu::AnalyzeSolution& sol) {
         const auto& p = pal(); const auto& c = sol.corrections[(size_t) i]; const auto r = rowRect(i, sol.correctionCount); const bool on = c.enabled;
         g.setColour(juce::Colours::white.withAlpha(0.05f)); g.fillRoundedRectangle(r.toFloat(), 5.0f);
-        g.setColour(p.amber.withAlpha(on ? 1.0f : 0.35f)); g.fillEllipse((float) r.getX() + 3.0f, (float) r.getCentreY() - 8.0f, 16.0f, 16.0f);
+        g.setColour((c.kind == fidiu::CorrectionKind::Dynamic ? p.violet : p.amber).withAlpha(on ? 1.0f : 0.35f)); g.fillEllipse((float) r.getX() + 3.0f, (float) r.getCentreY() - 8.0f, 16.0f, 16.0f);
         g.setColour(juce::Colours::black); g.setFont(uiBold(10.0f)); g.drawText(juce::String(i + 1), juce::Rectangle<int>(r.getX() + 3, r.getCentreY() - 8, 16, 16), juce::Justification::centred);
         const auto t = toggleRect(i, sol.correctionCount).toFloat();
         g.setColour(on ? p.green.withAlpha(0.35f) : juce::Colours::black.withAlpha(0.3f)); g.fillRoundedRectangle(t, 7.0f); g.setColour(on ? p.green : p.text3); g.drawRoundedRectangle(t.reduced(0.5f), 7.0f, 1.0f);
@@ -272,7 +280,7 @@ private:
         g.setColour(on ? p.text : p.text3); g.drawText(title, juce::Rectangle<int>(tx, r.getY(), w1, r.getHeight()), juce::Justification::centredLeft, true);
         g.setFont(ui(10.0f)); g.setColour(on ? p.text2 : p.text3); if (tw - w1 > 20) g.drawText(detail, juce::Rectangle<int>(tx + w1, r.getY(), tw - w1, r.getHeight()), juce::Justification::centredLeft, true);
         if (sevW > 0) { auto b = juce::Rectangle<float>((float) r.getRight() - 46.0f, (float) r.getCentreY() - 3.0f, 40.0f, 6.0f); g.setColour(juce::Colours::black.withAlpha(0.3f)); g.fillRoundedRectangle(b, 3.0f);
-            g.setColour((c.severity > 0.5f ? p.amber : p.silver).withAlpha(on ? 1.0f : 0.35f)); g.fillRoundedRectangle(b.withWidth(40.0f * c.severity), 3.0f); }
+            g.setColour((c.kind == fidiu::CorrectionKind::Dynamic ? p.violet : (c.severity > 0.5f ? p.amber : p.silver)).withAlpha(on ? 1.0f : 0.35f)); g.fillRoundedRectangle(b.withWidth(40.0f * c.severity), 3.0f); }
     }
     void paintGraph(juce::Graphics& g, juce::Rectangle<int> gr, const fidiu::AnalyzeSolution& sol) {
         const auto& p = pal();
@@ -293,10 +301,10 @@ private:
         };
         line(sol.curveMeasured, p.text3, 1.6f, false); line(sol.curveTarget, p.sky, 1.2f, true); line(sol.curveAfter, p.green, 2.0f, false);
         for (int i = 0; i < sol.correctionCount; ++i) {
-            const auto& c = sol.corrections[(size_t) i]; using K = fidiu::CorrectionKind; if (c.kind != K::Rumble && c.kind != K::Resonance && c.kind != K::Tonal) continue;
+            const auto& c = sol.corrections[(size_t) i]; using K = fidiu::CorrectionKind; if (c.kind != K::Rumble && c.kind != K::Resonance && c.kind != K::Tonal && c.kind != K::Dynamic) continue;
             const int k = juce::jlimit(0, fidiu::kCurvePoints - 1, (int) std::round((fidiu::kCurvePoints - 1) * std::log(c.freqHz / 20.0) / std::log(1000.0)));
             const float x = fx(c.freqHz), y = juce::jlimit((float) gr.getY() + 9.0f, (float) gr.getBottom() - 20.0f, fy(sol.curveMeasured[(size_t) k]) - 10.0f);
-            g.setColour(p.amber.withAlpha(c.enabled ? 1.0f : 0.35f)); g.fillEllipse(x - 6.5f, y - 6.5f, 13.0f, 13.0f);
+            g.setColour((c.kind == K::Dynamic ? p.violet : p.amber).withAlpha(c.enabled ? 1.0f : 0.35f)); g.fillEllipse(x - 6.5f, y - 6.5f, 13.0f, 13.0f);
             g.setColour(juce::Colours::black); g.setFont(uiBold(8.5f)); g.drawText(juce::String(i + 1), juce::Rectangle<int>((int) x - 7, (int) y - 7, 14, 14), juce::Justification::centred);
         }
         g.setFont(ui(8.5f)); int lx = gr.getX() + 8; const juce::String names[3] = { tr("measured", "m\304\203surat"), tr("target", "int\304\203"), tr("after corrections", "dup\304\203 corec\310\233ii") }; const juce::Colour cols[3] = { p.text3, p.sky, p.green };

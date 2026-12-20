@@ -162,6 +162,9 @@ public:
             const size_t bkt = static_cast<size_t>((v - kHistLo) / kHistStep);
             histW[i * kHistBuckets + bkt] += static_cast<float>(w);
             histS[i * kHistBuckets + bkt] += static_cast<float>(w * v);
+            const double vt = std::clamp(static_cast<double>(transDb[i]), kHistLo, kHistLo + kHistStep * kHistBuckets - 1.0e-3), vn = std::clamp(static_cast<double>(tonalDb[i]), kHistLo, kHistLo + kHistStep * kHistBuckets - 1.0e-3);
+            histTW[i * kHistBuckets + static_cast<size_t>((vt - kHistLo) / kHistStep)] += static_cast<float>(w);   // per stream (Transient / Tonal) counts, for Dynamic corrections
+            histNW[i * kHistBuckets + static_cast<size_t>((vn - kHistLo) / kHistStep)] += static_cast<float>(w);
         }
 
         // spectral flux and peakiness (used by the source detector)
@@ -245,12 +248,13 @@ public:
         initDefaultBandLayout(sol.bands);
 
         SmartPlanner::Params pr;
-        pr.profile = used; pr.unclear = unclear; pr.style = sol.style; pr.known = !unclear;
+        pr.profile = used; pr.unclear = unclear; pr.style = sol.style; pr.known = !unclear; pr.allowDynamic = listenMode.load(std::memory_order_relaxed) != 0;   // Rapid (3 s) is too short to judge how the level moves
         pr.mastered = used == AnalyzeProfile::FullMixMaster && !unclear && f.activeSeconds > 1.0 && f.crestFactorDb < 9.5 && f.peakDb > -1.5;
         PlannerStats st;
         const bool haveStats = frameCount >= 10 && fillStats(st);
         if (haveStats) SmartPlanner::plan(st, f, pr, sol);
         else { sol.mastered = pr.mastered; sol.unclearSource = unclear; for (int k = 0; k < kCurvePoints; ++k) sol.curveFreq[k] = static_cast<float>(20.0 * std::pow(1000.0, k / double(kCurvePoints - 1))); }
+        sol.monoSource = f.activeSeconds > 1.0 && f.broadSideToMidDb < -30.0;   // true mono has no Side: Width cannot widen it, the Widening presets (spectral panning) can
         return sol;
     }
 
@@ -507,12 +511,22 @@ private:
         return meanCombDb[bin];
     }
 
+    // quantile from counts only (bucket resolution 1.75 dB, interpolated inside the bucket)
+    double quantileCounts(const float* h, size_t bin, double q) const noexcept {
+        const float* w = h + bin * kHistBuckets; double total = 0.0; for (size_t b = 0; b < kHistBuckets; ++b) total += w[b];
+        if (total <= 0.0) return -72.0;
+        const double target = q * total; double cum = 0.0;
+        for (size_t b = 0; b < kHistBuckets; ++b) { if (w[b] <= 0.0f) continue; if (cum + w[b] >= target) return kHistLo + kHistStep * (static_cast<double>(b) + std::clamp((target - cum) / w[b], 0.0, 1.0)); cum += w[b]; }
+        return -72.0;
+    }
+
     bool fillStats(PlannerStats& st) const noexcept {
         for (size_t i = 0; i < kNumBins; ++i) {
             st.p25[i] = quantileDb(i, 0.25); st.p50[i] = quantileDb(i, 0.50); st.p90[i] = quantileDb(i, 0.90);
             st.trans[i] = meanTransDb[i]; st.tonal[i] = meanTonalDb[i];
+            st.tP50[i] = quantileCounts(histTW.data(), i, 0.50); st.tP90[i] = quantileCounts(histTW.data(), i, 0.90); st.nP50[i] = quantileCounts(histNW.data(), i, 0.50); st.nP90[i] = quantileCounts(histNW.data(), i, 0.90);
         }
-        st.valid = true; return true;
+        st.streamValid = true; st.valid = true; return true;
     }
 
     void updateFeatureCoeffs() noexcept {
@@ -607,7 +621,7 @@ private:
     static constexpr double kHistLo = -78.0, kHistStep = 1.75;
     static constexpr double kSoftmaxSharpness = 1.6;
     static constexpr int kUnclearPct = 60;        // below this family-level confidence the plan uses the neutral target and only safe corrections
-    std::array<float, kNumBins * kHistBuckets> histW{}, histS{};
+    std::array<float, kNumBins * kHistBuckets> histW{}, histS{}, histTW{}, histNW{};
     std::array<double, kNumBins> prevComb{};
     bool hasPrevComb = false;
     double levelRef = -120.0, fluxSum = 0.0, fluxW = 0.0, peakSum = 0.0, peakW = 0.0;
@@ -641,7 +655,7 @@ private:
         meanTransDb.fill(-72.0);
         meanTonalDb.fill(-72.0);
         meanCombDb.fill(-72.0);
-        histW.fill(0.0f); histS.fill(0.0f); prevComb.fill(-72.0); hasPrevComb = false;
+        histW.fill(0.0f); histS.fill(0.0f); histTW.fill(0.0f); histNW.fill(0.0f); prevComb.fill(-72.0); hasPrevComb = false;
         levelRef = -120.0; fluxSum = fluxW = peakSum = peakW = 0.0;
         liveCandidates = std::array<SourceCandidate, 3>{};
         nextCheckSec = 2.0; rawStability = 0.0; stableChecks = 0; havePrevPlan = false; prevAfter.fill(0.0f); prevMeasured.fill(0.0f); prevCorrectionCount = 0;
